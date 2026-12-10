@@ -35,6 +35,7 @@ jobs:
           echo "ANDROIDSDK=$SDK_ROOT" >> "$GITHUB_ENV"
           mkdir -p "$SDK_ROOT/tools/bin"
           ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"
+          ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/android" "$SDK_ROOT/tools/bin/android"
 
       - name: Verify Android SDK
         run: |
