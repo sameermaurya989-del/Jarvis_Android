@@ -26,7 +26,7 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          SDK_ROOT="$ANDROID_HOME"
+          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_ROOT"
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses
           sdkmanager --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
