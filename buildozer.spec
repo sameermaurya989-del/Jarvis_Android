@@ -17,8 +17,8 @@ android.permissions = INTERNET,RECORD_AUDIO
 android.api = 35
 android.minapi = 23
 android.archs = arm64-v8a
+android.skip_update = True
 [buildozer]
 
 log_level = 2
 warn_on_root = 1
-android.skip_update = True
