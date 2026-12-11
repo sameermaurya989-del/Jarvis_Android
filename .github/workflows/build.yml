@@ -48,8 +48,9 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
+          set +o pipefail
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses
-
+          set -o pipefail
           mkdir -p "$SDK_ROOT/tools/bin"
 
           ln -sfn "$SDK_ROOT/cmdline-tools/12.0" \
