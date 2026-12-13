@@ -8,21 +8,27 @@ on:
 
 jobs:
   build:
-    name: Build JARVIS Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build APK
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
-        with:
-          buildozer_version: stable
+      - name: Pull Official Kivy Image
+        run: docker pull ghcr.io/kivy/buildozer:latest
+
+      - name: Build Android APK
+        run: |
+          mkdir -p "$HOME/.buildozer"
+          docker run --rm \
+            -v "$PWD":/home/user/hostcwd \
+            -v "$HOME/.buildozer":/home/user/.buildozer \
+            ghcr.io/kivy/buildozer:latest android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-APK
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: bin/*.apk
+          if-no-files-found: error
