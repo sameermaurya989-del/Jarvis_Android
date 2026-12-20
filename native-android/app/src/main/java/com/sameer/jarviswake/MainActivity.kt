@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -124,6 +125,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun startDetector() {
+        Log.d("JARVIS_WAKE", "startDetector entered")
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
@@ -147,7 +149,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 .setThreshold(0.1f)
                 .build()
 
+            Log.d("JARVIS_WAKE", "Detector built successfully")
+            Log.d("JARVIS_WAKE", "Calling detector.start()")
             detector?.start { score ->
+                Log.d("JARVIS_WAKE", "Wake callback score=$score")
 
                 runOnUiThread {
 
@@ -170,10 +175,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            Log.d("JARVIS_WAKE", "Listening status set")
             status.text = "Listening for Hey JARVIS..."
             speak("JARVIS listening mode mein hai.")
 
         } catch (e: Exception) {
+            Log.e("JARVIS_WAKE", "Detector error", e)
             status.text = "Error: ${e.message}"
         }
     }
