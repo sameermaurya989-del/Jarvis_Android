@@ -18,6 +18,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.view.Gravity
 import android.graphics.Color
+import android.media.AudioRecord
+import android.media.AudioFormat
+import android.media.MediaRecorder
 import com.openwakeword.OpenWakeWord
 import java.util.Locale
 
@@ -67,6 +70,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        val micButton = Button(this).apply {
+            text = "MIC TEST (2 SECONDS)"
+            setOnClickListener { startMicTest() }
+        }
+
         val testButton = Button(this).apply {
             text = "TEST VOICE"
             setOnClickListener {
@@ -85,6 +93,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         layout.addView(title)
         layout.addView(status)
         layout.addView(startButton)
+        layout.addView(micButton)
         layout.addView(testButton)
         layout.addView(stopButton)
 
@@ -183,6 +192,90 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             Log.e("JARVIS_WAKE", "Detector error", e)
             status.text = "Error: ${e.message}"
         }
+    }
+
+    private fun startMicTest() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            status.text = "Microphone permission required"
+            return
+        }
+
+        detector?.stop()
+        detector?.release()
+        detector = null
+        waitingForCommand = false
+
+        status.text = "MIC TEST: Speak Hello JARVIS now!"
+
+        Thread {
+            var recorder: AudioRecord? = null
+            var total = 0L
+            var samples = 0L
+
+            try {
+                val rate = 16000
+                val minSize = AudioRecord.getMinBufferSize(
+                    rate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+
+                if (minSize <= 0) {
+                    throw IllegalStateException("Invalid microphone buffer: $minSize")
+                }
+
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    rate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minSize, 4096)
+                )
+
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    throw IllegalStateException("AudioRecord initialization failed")
+                }
+
+                recorder.startRecording()
+                val buffer = ShortArray(1024)
+                val endTime = System.currentTimeMillis() + 2000
+
+                while (System.currentTimeMillis() < endTime) {
+                    val count = recorder.read(buffer, 0, buffer.size)
+                    if (count > 0) {
+                        for (i in 0 until count) {
+                            val value = buffer[i].toLong()
+                            total += value * value
+                        }
+                        samples += count
+                    }
+                }
+
+                val rms = if (samples > 0) {
+                    kotlin.math.sqrt(total.toDouble() / samples).toInt()
+                } else 0
+
+                runOnUiThread {
+                    status.text = "MIC RMS: $rms | " +
+                        if (rms > 200) "Audio detected" else "Very low/no audio"
+                }
+
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "MIC TEST ERROR: ${e.message}"
+                }
+            } finally {
+                try {
+                    recorder?.stop()
+                } catch (_: Exception) {}
+                recorder?.release()
+
+                handler.postDelayed({
+                    startDetector()
+                }, 1500)
+            }
+        }.start()
     }
 
     private fun startCommandListening() {
