@@ -114,6 +114,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (voiceReady) {
                 status.text = "Voice ready"
                 speak("Hello Sameer, main taiyar hoon!")
+                handler.postDelayed({
+                    startDetector()
+                }, 2500)
             } else {
                 status.text = "Hindi voice unavailable"
             }
