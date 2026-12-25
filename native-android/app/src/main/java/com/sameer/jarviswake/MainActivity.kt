@@ -216,6 +216,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
+        if (checkSelfPermission(Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(Manifest.permission.CAMERA),
+                101
+            )
+            return
+        }
+
+        startJarvisService()
+    }
+
+    private fun startJarvisService() {
         try {
             val serviceIntent = Intent(this@MainActivity, JarvisService::class.java)
                 .setAction(JarvisService.ACTION_START)
@@ -559,14 +572,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             grantResults
         )
 
-        if (requestCode == 100 &&
-            grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-
-            startDetector()
-
-        } else {
-            status.text = "Microphone permission required"
+        if (requestCode == 100) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+                startDetector()
+            } else {
+                status.text = "Microphone permission required"
+            }
+        } else if (requestCode == 101) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+                // Camera permission is optional; JARVIS can still run without torch.
+                startJarvisService()
+            } else {
+                status.text = "Microphone permission required"
+            }
         }
     }
 

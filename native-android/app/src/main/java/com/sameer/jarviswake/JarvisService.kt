@@ -1,6 +1,9 @@
 package com.sameer.jarviswake
 
 import android.app.*
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraCharacteristics
+import android.content.pm.PackageManager
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.media.*
@@ -29,12 +32,17 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val wakeRestartRunnable = Runnable {
+        waitingForCommand = false
+        startDetector()
+    }
     private var detector: OpenWakeWord? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var elevenPlayer: MediaPlayer? = null
     private var speechInProgress = false
     private var pendingWakeRestart = false
+    private var pendingBrowserSpeech: String? = null
     private var voiceReady = false
     private var waitingForCommand = false
     private var conversationMode = false
@@ -51,6 +59,25 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.getBooleanExtra("browser_stop_speech", false) == true) {
+            stopSpeech()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.hasExtra("browser_speak_text") == true) {
+            val pageText = intent.getStringExtra("browser_speak_text")
+                ?.trim().orEmpty()
+            if (pageText.isNotBlank()) {
+                if (speechInProgress) {
+                    pendingBrowserSpeech = pageText
+                } else {
+                    speak(pageText)
+                    restartWake()
+                }
+            }
             return START_NOT_STICKY
         }
 
@@ -246,8 +273,41 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "JARVIS_SHORT")
     }
 
+    private fun stopSpeech() {
+        pendingBrowserSpeech = null
+        pendingWakeRestart = false
+        speechInProgress = false
+
+        try {
+            elevenPlayer?.let { player ->
+                try { player.stop() } catch (_: Exception) {}
+                player.release()
+            }
+        } catch (e: Exception) {
+            Log.e("JARVIS_SPEECH", "Player stop failed", e)
+        }
+        elevenPlayer = null
+
+        try {
+            tts?.stop()
+        } catch (e: Exception) {
+            Log.e("JARVIS_SPEECH", "TTS stop failed", e)
+        }
+
+        restartWake()
+    }
+
     private fun finishShortSpeech() {
         speechInProgress = false
+
+        val queuedBrowserText = pendingBrowserSpeech
+        if (!queuedBrowserText.isNullOrBlank()) {
+            pendingBrowserSpeech = null
+            speak(queuedBrowserText)
+            restartWake()
+            return
+        }
+
         if (pendingWakeRestart && started) {
             pendingWakeRestart = false
             restartWake()
@@ -382,11 +442,162 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun setTorch(enabled: Boolean) {
+        try {
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED) {
+                speak("Sameer, app settings mein JARVIS ki Camera permission allow kijiye.")
+                restartWake()
+                return
+            }
+
+            val cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+
+            if (cameraId == null) {
+                speak("Is phone mein flashlight available nahi hai.")
+                restartWake()
+                return
+            }
+
+            cameraManager.setTorchMode(cameraId, enabled)
+            speak(if (enabled) "Torch on kar diya." else "Torch off kar diya.")
+            restartWake()
+        } catch (e: Exception) {
+            Log.e("JARVIS_TORCH", "Torch control failed", e)
+            speak("Maaf kijiye, torch control nahi ho paya.")
+            restartWake()
+        }
+    }
+
     private fun executeCommand(raw: String) {
         conversationMode = false
         val command = raw.lowercase(Locale.ROOT)
 
         when {
+
+            command.contains("scroll down") || command.contains("neeche scroll") ||
+                command.contains("neeche jao") || command.contains("नीचे स्क्रॉल") ||
+                command.contains("नीचे जाओ") -> {
+                controlBrowser("scroll_down")
+            }
+
+            command.contains("scroll up") || command.contains("upar scroll") ||
+                command.contains("upar jao") || command.contains("ऊपर स्क्रॉल") ||
+                command.contains("ऊपर जाओ") -> {
+                controlBrowser("scroll_up")
+            }
+
+            command == "back" || command.contains("browser back") ||
+                command.contains("peeche jao") || command.contains("वापस जाओ") -> {
+                controlBrowser("back")
+            }
+
+            command.contains("forward") || command.contains("aage jao") ||
+                command.contains("आगे जाओ") -> {
+                controlBrowser("forward")
+            }
+
+            command.contains("refresh") || command.contains("reload") ||
+                command.contains("रिफ्रेश") -> {
+                controlBrowser("refresh")
+            }
+
+            command.contains("padhna band") || command.contains("stop reading") ||
+                command.contains("पढ़ना बंद") || command.contains("पढ़ना रोक") -> {
+                stopSpeech()
+            }
+
+            command.contains("aage padho") || command.contains("aur padho") ||
+                command.contains("आगे पढ़ो") || command.contains("और पढ़ो") -> {
+                controlBrowser("read_more")
+            }
+
+            command.contains("page padho") || command.contains("read page") ||
+                command.contains("website padho") || command.contains("padh ke sunao") ||
+                command.contains("क्या लिखा है") || command.contains("पढ़कर सुनाओ") -> {
+                controlBrowser("read_page")
+            }
+
+            command.contains("click link") || command.contains("link kholo") ||
+                command.contains("pehla link") || command.contains("पहला लिंक") ||
+                command.contains("लिंक खोलो") -> {
+                val linkText = if (
+                    command.contains("pehla link") ||
+                    command.contains("पहला लिंक")
+                ) {
+                    ""
+                } else {
+                    val linkCommand = Regex(
+                        "(?i)(?:(?:click|open)\\s+)?link(?:\\s+khol(?:o)?)?|लिंक\\s*खोलो"
+                    ).find(raw)
+
+                    val beforeCommand = linkCommand?.let {
+                        raw.substring(0, it.range.first)
+                    }.orEmpty()
+
+                    val afterCommand = linkCommand?.let {
+                        raw.substring(it.range.last + 1)
+                    }.orEmpty()
+
+                    val beforeText = beforeCommand.replace(
+                        Regex("(?i)\\b(?:jarvis|please|the|wala|waala|ka)\\b|वाला|का|की|के"),
+                        ""
+                    ).trim()
+
+                    val afterText = afterCommand.trim()
+
+                    when {
+                        beforeText.isNotBlank() -> beforeText
+                        afterText.isNotBlank() -> afterText
+                        else -> ""
+                    }
+                }
+                controlBrowser("click_link", linkText = linkText)
+            }
+
+            command.startsWith("search ") || command.startsWith("google par ") ||
+                command.startsWith("google pe ") || command.startsWith("dhundo ") ||
+                command.startsWith("ढूंढो ") || command.startsWith("खोजो ") ||
+                command.startsWith("सर्च करो ") -> {
+                val query = raw.replace(
+                    Regex("(?i)^\\s*(jarvis\\s+)?(search|google par|google pe|dhundo)\\s*"),
+                    ""
+                ).replace(
+                    Regex("^\\s*(ढूंढो|खोजो|सर्च करो)\\s*"),
+                    ""
+                ).trim()
+                if (query.isNotBlank()) {
+                    val encoded = URLEncoder.encode(query, "UTF-8")
+                    controlBrowser("open", "https://www.google.com/search?q=$encoded")
+                } else {
+                    controlBrowser("open")
+                }
+            }
+
+            command.contains("browser kholo") || command.contains("open browser") ||
+                command.contains("ब्राउज़र खोलो") || command.contains("internet kholo") -> {
+                controlBrowser("open")
+            }
+
+            command.contains("torch") || command.contains("flashlight") ||
+            command.contains("flash") || command.contains("टॉर्च") ||
+            command.contains("फ्लैशलाइट") -> {
+                val turnOff = listOf("off", "band", "बंद", "बुझा").any { command.contains(it) }
+                val turnOn = listOf("on", "chalu", "चालू", "जला").any { command.contains(it) }
+
+                when {
+                    turnOff -> setTorch(false)
+                    turnOn -> setTorch(true)
+                    else -> {
+                        speak("Sameer, torch on ya off boliye.")
+                        restartWake()
+                    }
+                }
+            }
             command.contains("time") || command.contains("समय") ||
             command.contains("टाइम") || command.contains("kitne baje") ||
             command.contains("कितने बजे") || command.contains("samay") -> {
@@ -706,6 +917,47 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "JARVIS_GEMINI")
     }
 
+    private fun controlBrowser(
+        action: String,
+        url: String? = null,
+        linkText: String? = null
+    ) {
+        try {
+            val browserIntent = Intent(this, BrowserActivity::class.java).apply {
+                putExtra("browser_action", action)
+                if (!url.isNullOrBlank()) {
+                    putExtra("url", url)
+                }
+                if (!linkText.isNullOrBlank()) {
+                    putExtra("link_text", linkText)
+                }
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+
+            val message = when (action) {
+                "scroll_down" -> "Neeche scroll kar raha hoon."
+                "scroll_up" -> "Upar scroll kar raha hoon."
+                "back" -> "Pichhle page par ja raha hoon."
+                "forward" -> "Agle page par ja raha hoon."
+                "refresh" -> "Page refresh kar raha hoon."
+                "click_link" -> "Aapka bataya hua link dhoondh raha hoon."
+                "read_page" -> "Page padhkar suna raha hoon."
+                else -> "Browser khol raha hoon."
+            }
+            speak(message)
+            startActivity(browserIntent)
+            restartWake()
+        } catch (e: Exception) {
+            Log.e("JARVIS_BROWSER", "Browser command failed", e)
+            speak("Browser abhi nahi khul pa raha hai.")
+            restartWake()
+        }
+    }
+
     private fun launchPackage(
         primary: String,
         alternate: String?,
@@ -754,7 +1006,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        handler.removeCallbacksAndMessages(null)
+        handler.removeCallbacks(wakeRestartRunnable)
 
         recognizer?.cancel()
         recognizer?.destroy()
@@ -764,10 +1016,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         detector?.release()
         detector = null
 
-        handler.postDelayed({
-            waitingForCommand = false
-            startDetector()
-        }, 2500)
+        handler.postDelayed(wakeRestartRunnable, 2500)
     }
 
     private fun createNotificationChannel() {
