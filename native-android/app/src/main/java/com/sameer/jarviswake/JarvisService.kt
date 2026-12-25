@@ -300,8 +300,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                         detector?.release()
                         detector = null
 
-                        speak("Ji Sameer, apna command boliye!")
-                        handler.postDelayed({ startCommandListening() }, 1600)
+                        // Wake prompt removed
+                        handler.postDelayed({ startCommandListening() }, 500)
                     }
                 }
             }
