@@ -73,7 +73,7 @@ class BrowserActivity : Activity() {
 
         addressBar = EditText(this).apply {
             hint = "Search or enter website"
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             imeOptions = EditorInfo.IME_ACTION_GO
         }
@@ -122,7 +122,7 @@ class BrowserActivity : Activity() {
                     pageStatus.text = "Loading..."
                     currentPageText = ""
                     currentReadPosition = 0
-                    progress.visibility = View.VISIBLE
+                    this@BrowserActivity.progress.visibility = View.VISIBLE
                 }
 
                 override fun onPageFinished(
@@ -131,7 +131,7 @@ class BrowserActivity : Activity() {
                 ) {
                     addressBar.setText(url ?: "")
                     pageStatus.text = view?.title ?: "Page loaded"
-                    progress.visibility = View.GONE
+                    this@BrowserActivity.progress.visibility = View.GONE
                 }
             }
 
@@ -140,7 +140,7 @@ class BrowserActivity : Activity() {
                     view: WebView?,
                     newProgress: Int
                 ) {
-                    progress.progress = newProgress
+                    this@BrowserActivity.progress.progress = newProgress
                 }
             }
         }
