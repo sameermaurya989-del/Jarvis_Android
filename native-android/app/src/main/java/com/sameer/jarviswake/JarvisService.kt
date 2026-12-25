@@ -89,6 +89,13 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(result: Int) {
         if (result == TextToSpeech.SUCCESS) {
+            tts?.voices?.filter { it.locale.language == "hi" }?.forEach {
+                android.util.Log.i(
+                    "JARVIS_TTS",
+                    "VOICE name=${it.name} locale=${it.locale} quality=${it.quality}"
+                )
+            }
+
             val language = tts?.setLanguage(Locale("hi", "IN"))
             voiceReady = language != TextToSpeech.LANG_MISSING_DATA &&
                 language != TextToSpeech.LANG_NOT_SUPPORTED
