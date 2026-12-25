@@ -34,6 +34,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var voiceReady = false
     private var waitingForCommand = false
+    private var conversationMode = false
+    private val conversationHistory = JSONArray()
     private var started = false
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -186,6 +188,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onError(error: Int) {
                     Log.e("JARVIS_WAKE", "Speech error=$error")
+                    conversationMode = false
                     speak("Dobara boliye Sameer.")
                     restartWake()
                 }
@@ -197,6 +200,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                     val command = commands?.firstOrNull()
 
                     if (command.isNullOrBlank()) {
+                        conversationMode = false
                         speak("Command samajh nahi aaya.")
                         restartWake()
                     } else {
@@ -227,6 +231,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun executeCommand(raw: String) {
+        conversationMode = false
         val command = raw.lowercase(Locale.ROOT)
 
         when {
@@ -334,15 +339,15 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                 """.trimIndent()
 
                 val payload = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", prompt))
-                            )
+                    val requestContents = JSONArray(conversationHistory.toString())
+                    requestContents.put(JSONObject().apply {
+                        put("role", "user")
+                        put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", prompt))
                         )
-                    )
+                    })
+                    put("contents", requestContents)
                     put(
                         "generationConfig",
                         JSONObject().apply {
@@ -387,6 +392,17 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                 }
 
                 handler.post {
+                    conversationHistory.put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().put("text", question)))
+                    })
+                    conversationHistory.put(JSONObject().apply {
+                        put("role", "model")
+                        put("parts", JSONArray().put(JSONObject().put("text", answer)))
+                    })
+                    while (conversationHistory.length() > 12) {
+                        conversationHistory.remove(0)
+                    }
                     speakGeminiAnswer(answer)
                 }
 
@@ -403,9 +419,11 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speakGeminiAnswer(answer: String) {
+        conversationMode = true
+
         if (!voiceReady || tts == null) {
             speak(answer)
-            restartWake()
+            handler.postDelayed({ startCommandListening() }, 1000)
             return
         }
 
@@ -415,13 +433,20 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId == "JARVIS_GEMINI") {
-                        handler.post { restartWake() }
+                        handler.postDelayed({
+                            if (conversationMode && started) {
+                                startCommandListening()
+                            }
+                        }, 700)
                     }
                 }
 
                 override fun onError(utteranceId: String?) {
                     if (utteranceId == "JARVIS_GEMINI") {
-                        handler.post { restartWake() }
+                        handler.post {
+                            conversationMode = false
+                            restartWake()
+                        }
                     }
                 }
             }
@@ -434,6 +459,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             "JARVIS_GEMINI"
         )
     }
+
 
     private fun launchPackage(
         primary: String,
