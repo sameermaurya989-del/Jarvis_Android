@@ -6,6 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import java.util.Date
+import java.text.SimpleDateFormat
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -86,6 +90,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "STOP"
             setOnClickListener {
                 stopAll()
+                stopService(Intent(this, JarvisService::class.java))
                 status.text = "JARVIS stopped"
             }
         }
@@ -137,11 +142,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun startDetector() {
-        Log.d("JARVIS_WAKE", "startDetector entered")
-
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) {
-
             requestPermissions(
                 arrayOf(Manifest.permission.RECORD_AUDIO),
                 100
@@ -149,56 +151,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
-        if (waitingForCommand) return
-
-        if (detector != null) {
-            Log.d("JARVIS_WAKE", "Detector already active, skipping duplicate start")
-            return
-        }
-
         try {
-            detector?.stop()
-            detector?.release()
-            detector = null
+            val serviceIntent = Intent(this, JarvisService::class.java)
+                .setAction(JarvisService.ACTION_START)
 
-            detector = OpenWakeWord.Builder(this)
-                .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
-                .setThreshold(0.1f)
-                .build()
-
-            Log.d("JARVIS_WAKE", "Detector built successfully")
-            Log.d("JARVIS_WAKE", "Calling detector.start()")
-            detector?.start { score ->
-                Log.d("JARVIS_WAKE", "Wake callback score=$score")
-
-                runOnUiThread {
-
-                    if (!waitingForCommand) {
-
-                        waitingForCommand = true
-
-                        detector?.stop()
-                        detector?.release()
-                        detector = null
-
-                        status.text = "JARVIS activated!"
-
-                        speak("Ji Sameer, apna command boliye!")
-
-                        handler.postDelayed({
-                            startCommandListening()
-                        }, 1500)
-                    }
-                }
-            }
-
-            Log.d("JARVIS_WAKE", "Listening status set")
-            status.text = "Listening for Hey JARVIS..."
-            speak("JARVIS listening mode mein hai.")
-
+            startForegroundService(serviceIntent)
+            status.text = "JARVIS background listening service started"
         } catch (e: Exception) {
-            Log.e("JARVIS_WAKE", "Detector error", e)
-            status.text = "Error: ${e.message}"
+            Log.e("JARVIS_WAKE", "Service start failed", e)
+            status.text = "Service error: ${e.message}"
         }
     }
 
@@ -370,6 +331,43 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         when {
 
+            
+            command.contains("time") ||
+            command.contains("समय") ||
+            command.contains("टाइम") ||
+            command.contains("kitne baje") ||
+            command.contains("कितने बजे") ||
+            command.contains("samay") -> {
+                val time = SimpleDateFormat("hh:mm a", Locale("hi", "IN")).format(Date())
+                speak("Abhi samay hai $time")
+                restartWake()
+            }
+
+            command.contains("date") ||
+            command.contains("तारीख") ||
+            command.contains("tarikh") ||
+            command.contains("आज कौन सा दिन") -> {
+                val date = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date())
+                speak("Aaj $date hai")
+                restartWake()
+            }
+
+            command.contains("battery") ||
+            command.contains("charging") ||
+            command.contains("बैटरी") ||
+            command.contains("चार्ज") -> {
+                val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
+                val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                val info = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val state = info?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val charging = state == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    state == BatteryManager.BATTERY_STATUS_FULL
+
+                speak("Battery $level percent hai. " +
+                    if (charging) "Phone charging par hai." else "Phone charging par nahi hai.")
+                restartWake()
+            }
+
             command.contains("youtube") ||
             command.contains("यूट्यूब") -> {
                 openWebsite("https://www.youtube.com", "YouTube khol raha hoon!")
@@ -377,7 +375,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
             command.contains("whatsapp") ||
             command.contains("व्हाट्सएप") -> {
-                openWebsite("https://www.whatsapp.com", "WhatsApp khol raha hoon!")
+                openWhatsApp()
             }
 
             command.contains("instagram") ||
@@ -414,6 +412,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 speak("Maaf kijiye Sameer, ye command abhi mere paas nahi hai.")
                 restartWake()
             }
+        }
+    }
+
+    private fun openWhatsApp() {
+        try {
+            val intent = packageManager.getLaunchIntentForPackage("com.whatsapp")
+                ?: packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+
+            if (intent != null) {
+                speak("WhatsApp khol raha hoon!")
+                startActivity(intent)
+            } else {
+                speak("WhatsApp phone mein install nahi hai.")
+            }
+            restartWake()
+        } catch (e: Exception) {
+            Log.e("JARVIS_WAKE", "WhatsApp launch failed", e)
+            speak("WhatsApp nahi khul pa raha hai.")
+            restartWake()
         }
     }
 
