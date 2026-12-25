@@ -11,9 +11,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
     }
 }
 
 rootProject.name = "JarvisWake"
 include(":app")
+include(":openwakeword")
+project(":openwakeword").projectDir = file("openwakeword-source/openwakeword")
