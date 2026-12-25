@@ -151,6 +151,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         if (waitingForCommand) return
 
+        if (detector != null) {
+            Log.d("JARVIS_WAKE", "Detector already active, skipping duplicate start")
+            return
+        }
+
         try {
             detector?.stop()
             detector?.release()
