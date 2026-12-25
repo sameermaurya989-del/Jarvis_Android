@@ -32,6 +32,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var detector: OpenWakeWord? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private var elevenPlayer: MediaPlayer? = null
     private var voiceReady = false
     private var waitingForCommand = false
     private var conversationMode = false
@@ -425,29 +426,129 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }.start()
     }
 
+
     private fun speakGeminiAnswer(answer: String) {
         conversationMode = true
+        val apiKey = getSharedPreferences(
+            "jarvis_settings", MODE_PRIVATE
+        ).getString("elevenlabs_api_key", "")?.trim().orEmpty()
 
+        if (apiKey.isBlank()) {
+            speakGeminiAnswerAndroid(answer)
+            return
+        }
+
+        Thread {
+            var connection: HttpURLConnection? = null
+            var audioFile: java.io.File? = null
+            try {
+                val url = URL(
+                    "https://api.elevenlabs.io/v1/text-to-speech/" +
+                    "YYx6WrHzLbukbSCzywUG?output_format=mp3_44100_128"
+                )
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 60000
+                    doOutput = true
+                    setRequestProperty("xi-api-key", apiKey)
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "audio/mpeg")
+                }
+
+                val payload = JSONObject().apply {
+                    put("text", answer)
+                    put("model_id", "eleven_multilingual_v2")
+                    put("voice_settings", JSONObject().apply {
+                        put("stability", 0.45)
+                        put("similarity_boost", 0.80)
+                        put("style", 0.20)
+                        put("use_speaker_boost", true)
+                    })
+                }
+                connection.outputStream.use {
+                    it.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    val error = connection.errorStream?.use {
+                        it.readBytes().toString(Charsets.UTF_8)
+                    }.orEmpty()
+                    Log.e("JARVIS_ELEVEN", "HTTP $code: $error")
+                    throw IllegalStateException("ElevenLabs HTTP $code")
+                }
+
+                val audio = connection.inputStream.use { it.readBytes() }
+                if (audio.isEmpty()) throw IllegalStateException("Empty audio")
+
+                audioFile = java.io.File(
+                    cacheDir, "jarvis_voice_${System.currentTimeMillis()}.mp3"
+                )
+                audioFile.writeBytes(audio)
+                val readyFile = audioFile
+
+                handler.post {
+                    try {
+                        elevenPlayer?.release()
+                        elevenPlayer = null
+                        val player = MediaPlayer()
+                        elevenPlayer = player
+
+                        player.setOnPreparedListener { it.start() }
+                        player.setOnCompletionListener {
+                            it.release()
+                            if (elevenPlayer === it) elevenPlayer = null
+                            readyFile.delete()
+                            handler.postDelayed({
+                                if (conversationMode && started) startCommandListening()
+                            }, 700)
+                        }
+                        player.setOnErrorListener { mp, what, extra ->
+                            Log.e("JARVIS_ELEVEN", "Playback error $what/$extra")
+                            mp.release()
+                            if (elevenPlayer === mp) elevenPlayer = null
+                            readyFile.delete()
+                            speakGeminiAnswerAndroid(answer)
+                            true
+                        }
+                        player.setDataSource(readyFile.absolutePath)
+                        player.prepareAsync()
+                    } catch (e: Exception) {
+                        Log.e("JARVIS_ELEVEN", "Player setup failed", e)
+                        readyFile.delete()
+                        speakGeminiAnswerAndroid(answer)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("JARVIS_ELEVEN", "Request failed", e)
+                audioFile?.delete()
+                handler.post { speakGeminiAnswerAndroid(answer) }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
+
+    private fun speakGeminiAnswerAndroid(answer: String) {
         if (!voiceReady || tts == null) {
             speak(answer)
-            handler.postDelayed({ startCommandListening() }, 1000)
+            handler.postDelayed({
+                if (conversationMode && started) startCommandListening()
+            }, 1200)
             return
         }
 
         tts?.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
-
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId == "JARVIS_GEMINI") {
                         handler.postDelayed({
-                            if (conversationMode && started) {
-                                startCommandListening()
-                            }
+                            if (conversationMode && started) startCommandListening()
                         }, 700)
                     }
                 }
-
                 override fun onError(utteranceId: String?) {
                     if (utteranceId == "JARVIS_GEMINI") {
                         handler.post {
@@ -458,15 +559,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                 }
             }
         )
-
-        tts?.speak(
-            answer,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "JARVIS_GEMINI"
-        )
+        tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "JARVIS_GEMINI")
     }
-
 
     private fun launchPackage(
         primary: String,
@@ -557,6 +651,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         recognizer?.destroy()
         recognizer = null
 
+        elevenPlayer?.release()
+        elevenPlayer = null
         tts?.stop()
         tts?.shutdown()
         tts = null

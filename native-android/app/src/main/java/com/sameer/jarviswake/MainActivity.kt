@@ -98,6 +98,36 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+
+        val elevenKeyInput = EditText(this).apply {
+            hint = "Paste ElevenLabs API Key"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setText(
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("elevenlabs_api_key", "")
+            )
+        }
+
+        val saveElevenKeyButton = Button(this).apply {
+            text = "SAVE ELEVENLABS API KEY"
+            setOnClickListener {
+                val key = elevenKeyInput.text.toString().trim()
+                if (key.isEmpty()) {
+                    status.text = "Please enter ElevenLabs API key"
+                } else {
+                    getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                        .edit()
+                        .putString("elevenlabs_api_key", key)
+                        .apply()
+                    status.text = "ElevenLabs API key saved on this phone"
+                }
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START HEY JARVIS"
             setOnClickListener {
@@ -130,6 +160,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         layout.addView(status)
         layout.addView(keyInput)
         layout.addView(saveKeyButton)
+        layout.addView(elevenKeyInput)
+        layout.addView(saveElevenKeyButton)
         layout.addView(startButton)
         layout.addView(micButton)
         layout.addView(testButton)
