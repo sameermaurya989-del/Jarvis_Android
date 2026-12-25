@@ -13,6 +13,11 @@ import com.openwakeword.OpenWakeWord
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.net.URLEncoder
+import java.net.URL
+import java.net.HttpURLConnection
+import org.json.JSONObject
+import org.json.JSONArray
 
 class JarvisService : Service(), TextToSpeech.OnInitListener {
 
@@ -286,10 +291,148 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             }
 
             else -> {
-                speak("Maaf kijiye Sameer, command samajh nahi aaya.")
-                restartWake()
+                askGemini(command)
             }
         }
+    }
+
+
+    private fun askGemini(question: String) {
+        val apiKey = getSharedPreferences(
+            "jarvis_settings",
+            MODE_PRIVATE
+        ).getString("gemini_api_key", "")?.trim().orEmpty()
+
+        if (apiKey.isEmpty()) {
+            speak("Sameer, pehle app mein Gemini API key save kijiye.")
+            restartWake()
+            return
+        }
+
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val url = URL(
+                    "https://generativelanguage.googleapis.com/v1beta/" +
+                    "models/gemini-flash-lite-latest:generateContent?key=$encodedKey"
+                )
+
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20000
+                    readTimeout = 30000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+
+                val prompt = """
+                    Tum Sameer ke personal Hindi/Hinglish voice assistant JARVIS ho.
+                    Sawaal ka seedha, sahi aur aasaan Hindi ya Hinglish mein jawab do.
+                    Jawab bolkar sunaya jayega, isliye unnecessary formatting mat do.
+                    User ka sawaal: $question
+                """.trimIndent()
+
+                val payload = JSONObject().apply {
+                    put(
+                        "contents",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "parts",
+                                JSONArray().put(JSONObject().put("text", prompt))
+                            )
+                        )
+                    )
+                    put(
+                        "generationConfig",
+                        JSONObject().apply {
+                            put("temperature", 0.7)
+                            put("maxOutputTokens", 512)
+                        }
+                    )
+                }
+
+                connection.outputStream.use {
+                    it.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+
+                val code = connection.responseCode
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val body = stream?.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                }.orEmpty()
+
+                if (code !in 200..299) {
+                    Log.e("JARVIS_GEMINI", "Gemini HTTP error: $code")
+                    throw IllegalStateException("Gemini request failed: HTTP $code")
+                }
+
+                val json = JSONObject(body)
+                val answer = json
+                    .getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text")
+                    .trim()
+
+                if (answer.isBlank()) {
+                    throw IllegalStateException("Empty Gemini response")
+                }
+
+                handler.post {
+                    speakGeminiAnswer(answer)
+                }
+
+            } catch (e: Exception) {
+                Log.e("JARVIS_GEMINI", "Gemini request failed", e)
+                handler.post {
+                    speak("Maaf kijiye Sameer, Gemini se jawab nahi mil paya.")
+                    restartWake()
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
+
+    private fun speakGeminiAnswer(answer: String) {
+        if (!voiceReady || tts == null) {
+            speak(answer)
+            restartWake()
+            return
+        }
+
+        tts?.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == "JARVIS_GEMINI") {
+                        handler.post { restartWake() }
+                    }
+                }
+
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId == "JARVIS_GEMINI") {
+                        handler.post { restartWake() }
+                    }
+                }
+            }
+        )
+
+        tts?.speak(
+            answer,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "JARVIS_GEMINI"
+        )
     }
 
     private fun launchPackage(

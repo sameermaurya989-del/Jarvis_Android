@@ -18,6 +18,8 @@ import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Button
+import android.widget.EditText
+import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.view.Gravity
@@ -67,6 +69,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(10, 30, 10, 30)
         }
 
+        val keyInput = EditText(this).apply {
+            hint = "Paste Gemini API Key"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            setText(
+                getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                    .getString("gemini_api_key", "")
+            )
+        }
+
+        val saveKeyButton = Button(this).apply {
+            text = "SAVE GEMINI API KEY"
+            setOnClickListener {
+                val key = keyInput.text.toString().trim()
+                if (key.isEmpty()) {
+                    status.text = "Please enter Gemini API key"
+                } else {
+                    getSharedPreferences("jarvis_settings", MODE_PRIVATE)
+                        .edit()
+                        .putString("gemini_api_key", key)
+                        .apply()
+                    status.text = "Gemini API key saved on this phone"
+                }
+            }
+        }
+
         val startButton = Button(this).apply {
             text = "START HEY JARVIS"
             setOnClickListener {
@@ -90,13 +121,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "STOP"
             setOnClickListener {
                 stopAll()
-                stopService(Intent(this, JarvisService::class.java))
+                stopService(Intent(this@MainActivity, JarvisService::class.java))
                 status.text = "JARVIS stopped"
             }
         }
 
         layout.addView(title)
         layout.addView(status)
+        layout.addView(keyInput)
+        layout.addView(saveKeyButton)
         layout.addView(startButton)
         layout.addView(micButton)
         layout.addView(testButton)
@@ -152,7 +185,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
 
         try {
-            val serviceIntent = Intent(this, JarvisService::class.java)
+            val serviceIntent = Intent(this@MainActivity, JarvisService::class.java)
                 .setAction(JarvisService.ACTION_START)
 
             startForegroundService(serviceIntent)
