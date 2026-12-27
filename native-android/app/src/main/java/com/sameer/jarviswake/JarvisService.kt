@@ -27,6 +27,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val ACTION_START = "com.sameer.jarviswake.START"
         const val ACTION_STOP = "com.sameer.jarviswake.STOP"
+        const val ACTION_RESUME_WAKE = "com.sameer.jarviswake.RESUME_WAKE"
         private const val CHANNEL_ID = "jarvis_mic_channel"
         private const val NOTIFICATION_ID = 101
     }
@@ -59,6 +60,11 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_RESUME_WAKE && started) {
+            restartWake()
             return START_NOT_STICKY
         }
 
@@ -473,11 +479,50 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun openGeminiSkillCreator(raw: String) {
+        handler.removeCallbacks(wakeRestartRunnable)
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+        detector?.stop()
+        detector?.release()
+        detector = null
+        waitingForCommand = false
+
+        val requirement = raw
+            .replace(Regex("(?i)\\b(?:hey\\s+)?jarvis\\b"), " ")
+            .replace(Regex("(?i)\\b(?:please|mere\\s+liye|mere\\s+ko|mujhe|ek|nayi|naya|new)\\b"), " ")
+            .replace(Regex("(?i)\\b(?:skill\\s+(?:banao|bana\\s+do|create(?:\\s+karo)?)|create\\s+skill)\\b"), " ")
+            .replace(Regex("(मेरे\\s+लिए|मेरे\\s+को|मुझे|एक|नई|नया|स्किल\\s*(?:बनाओ|बना\\s+दो|क्रिएट\\s*करो))"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { raw.trim() }
+
+        val intent = Intent(
+            this,
+            com.sameer.jarviswake.skills.SkillCenterActivity::class.java
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra("gemini_skill_request", requirement)
+        }
+
+        startActivity(intent)
+    }
+
     private fun executeCommand(raw: String) {
         conversationMode = false
         val command = raw.lowercase(Locale.ROOT)
 
         when {
+            listOf(
+                "skill banao", "skill bana do", "skill create",
+                "create skill", "nayi skill", "new skill",
+                "स्किल बनाओ", "स्किल बना दो", "नई स्किल"
+            ).any { command.contains(it) } -> {
+                openGeminiSkillCreator(raw)
+            }
+
 
             command.contains("scroll down") || command.contains("neeche scroll") ||
                 command.contains("neeche jao") || command.contains("नीचे स्क्रॉल") ||

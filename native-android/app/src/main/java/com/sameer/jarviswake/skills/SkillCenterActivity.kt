@@ -1,6 +1,7 @@
 package com.sameer.jarviswake.skills
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.graphics.Color
 import android.speech.tts.TextToSpeech
@@ -10,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.sameer.jarviswake.JarvisService
 import java.util.Locale
 
 class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
@@ -65,7 +67,12 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(scroll)
         setContentView(root)
 
-        showDashboard()
+        val voiceRequest = intent.getStringExtra("gemini_skill_request")
+        if (!voiceRequest.isNullOrBlank()) {
+            showGeminiCreator(voiceRequest)
+        } else {
+            showDashboard()
+        }
     }
 
     override fun onInit(result: Int) {
@@ -196,7 +203,7 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun showGeminiCreator() {
+    private fun showGeminiCreator(initialRequirement: String = "") {
         content.removeAllViews()
 
         addText("CREATE A SKILL WITH GEMINI", 22f)
@@ -207,6 +214,7 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         val requirementInput = EditText(this).apply {
             hint = "Example: JARVIS mujhe morning greeting de"
             minLines = 3
+            setText(initialRequirement)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
         }
@@ -406,6 +414,13 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         tts = null
+
+        startService(
+            Intent(this, JarvisService::class.java).apply {
+                action = JarvisService.ACTION_RESUME_WAKE
+            }
+        )
+
         super.onDestroy()
     }
 }
