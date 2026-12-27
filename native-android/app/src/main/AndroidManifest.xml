@@ -29,6 +29,10 @@
             android:launchMode="singleTop" />
 
         <activity
+            android:name=".skills.SkillCenterActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
 

@@ -156,6 +156,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        val skillsButton = Button(this).apply {
+            text = "SKILLS CENTER"
+            setOnClickListener {
+                startActivity(
+                    Intent(
+                        this@MainActivity,
+                        com.sameer.jarviswake.skills.SkillCenterActivity::class.java
+                    )
+                )
+            }
+        }
+
         layout.addView(title)
         layout.addView(status)
         layout.addView(keyInput)
@@ -166,6 +178,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         layout.addView(micButton)
         layout.addView(testButton)
         layout.addView(stopButton)
+        layout.addView(skillsButton)
 
         setContentView(layout)
     }
