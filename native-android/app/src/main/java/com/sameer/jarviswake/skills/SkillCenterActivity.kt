@@ -3,19 +3,24 @@ package com.sameer.jarviswake.skills
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
-import android.view.Gravity
+import android.speech.tts.TextToSpeech
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 
-class SkillCenterActivity : Activity() {
+class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
 
     private lateinit var registry: SkillRegistry
     private lateinit var approvals: ApprovalManager
+    private lateinit var executor: SkillExecutor
     private lateinit var content: LinearLayout
+
+    private var tts: TextToSpeech? = null
+    private var voiceReady = false
 
     private fun addText(text: String, size: Float = 16f) {
         content.addView(TextView(this).apply {
@@ -38,6 +43,9 @@ class SkillCenterActivity : Activity() {
 
         registry = SkillRegistry(this)
         approvals = ApprovalManager(this, registry)
+        executor = SkillExecutor(registry, approvals)
+
+        tts = TextToSpeech(this, this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -46,6 +54,7 @@ class SkillCenterActivity : Activity() {
         }
 
         val scroll = ScrollView(this)
+
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -55,6 +64,19 @@ class SkillCenterActivity : Activity() {
         setContentView(root)
 
         showDashboard()
+    }
+
+    override fun onInit(result: Int) {
+        if (result == TextToSpeech.SUCCESS) {
+            val language = tts?.setLanguage(Locale("hi", "IN"))
+
+            voiceReady =
+                language != TextToSpeech.LANG_MISSING_DATA &&
+                language != TextToSpeech.LANG_NOT_SUPPORTED
+
+            tts?.setSpeechRate(0.90f)
+            tts?.setPitch(1.15f)
+        }
     }
 
     private fun showDashboard() {
@@ -72,7 +94,6 @@ class SkillCenterActivity : Activity() {
         }
 
         val skills = registry.getAll()
-
         addText("MY SKILLS (${skills.size})", 20f)
 
         if (skills.isEmpty()) {
@@ -89,7 +110,11 @@ class SkillCenterActivity : Activity() {
             if (status == SkillApprovalStatus.PENDING_APPROVAL) {
                 addButton("APPROVE: ${skill.name}") {
                     if (approvals.approve(skill.id)) {
-                        Toast.makeText(this, "Skill approved", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            this,
+                            "Skill approved",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     showDashboard()
                 }
@@ -97,15 +122,53 @@ class SkillCenterActivity : Activity() {
                 addButton("REJECT: ${skill.name}") {
                     approvals.revoke(skill.id)
                     registry.deleteDraft(skill.id)
-                    Toast.makeText(this, "Skill rejected", Toast.LENGTH_SHORT).show()
+
+                    Toast.makeText(
+                        this,
+                        "Skill rejected",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
                     showDashboard()
                 }
             }
 
             if (status == SkillApprovalStatus.APPROVED) {
+
+                addButton("EXECUTE: ${skill.name}") {
+                    if (!voiceReady) {
+                        Toast.makeText(
+                            this,
+                            "Hindi voice is not ready yet",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        val result = executor.execute(skill.id) { message ->
+                            tts?.speak(
+                                message,
+                                TextToSpeech.QUEUE_ADD,
+                                null,
+                                "SKILL_${skill.id}"
+                            )
+                        }
+
+                        Toast.makeText(
+                            this,
+                            result.message,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+
                 addButton("REVOKE: ${skill.name}") {
                     approvals.revoke(skill.id)
-                    Toast.makeText(this, "Approval revoked", Toast.LENGTH_SHORT).show()
+
+                    Toast.makeText(
+                        this,
+                        "Approval revoked",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
                     showDashboard()
                 }
             }
@@ -119,12 +182,14 @@ class SkillCenterActivity : Activity() {
         }
 
         addText(
-            "SECURITY: Approval does not execute a skill. " +
-            "Sensitive actions will require separate confirmation.",
+            "SECURITY: Only approved SPEAK skills can execute in this version. " +
+            "Other actions are not enabled yet.",
             13f
         )
 
-        addButton("CLOSE") { finish() }
+        addButton("CLOSE") {
+            finish()
+        }
     }
 
     private fun showCreateSkill() {
@@ -155,7 +220,11 @@ class SkillCenterActivity : Activity() {
             val speech = speechInput.text.toString().trim()
 
             if (name.isBlank() || description.isBlank() || speech.isBlank()) {
-                Toast.makeText(this, "Fill all fields", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this,
+                    "Fill all fields",
+                    Toast.LENGTH_SHORT
+                ).show()
                 return@addButton
             }
 
@@ -181,6 +250,7 @@ class SkillCenterActivity : Activity() {
                     "Skill draft saved. Approval pending.",
                     Toast.LENGTH_LONG
                 ).show()
+
                 showDashboard()
             } else {
                 Toast.makeText(
@@ -191,6 +261,15 @@ class SkillCenterActivity : Activity() {
             }
         }
 
-        addButton("BACK") { showDashboard() }
+        addButton("BACK") {
+            showDashboard()
+        }
+    }
+
+    override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        super.onDestroy()
     }
 }
