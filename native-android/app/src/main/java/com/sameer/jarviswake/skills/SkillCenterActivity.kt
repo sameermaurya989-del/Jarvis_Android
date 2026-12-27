@@ -17,6 +17,7 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var registry: SkillRegistry
     private lateinit var approvals: ApprovalManager
     private lateinit var executor: SkillExecutor
+    private lateinit var geminiCreator: GeminiSkillCreator
     private lateinit var content: LinearLayout
 
     private var tts: TextToSpeech? = null
@@ -44,6 +45,7 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         registry = SkillRegistry(this)
         approvals = ApprovalManager(this, registry)
         executor = SkillExecutor(registry, approvals)
+        geminiCreator = GeminiSkillCreator(this)
 
         tts = TextToSpeech(this, this)
 
@@ -69,7 +71,6 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(result: Int) {
         if (result == TextToSpeech.SUCCESS) {
             val language = tts?.setLanguage(Locale("hi", "IN"))
-
             voiceReady =
                 language != TextToSpeech.LANG_MISSING_DATA &&
                 language != TextToSpeech.LANG_NOT_SUPPORTED
@@ -87,6 +88,10 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
 
         addButton("CREATE NEW SKILL") {
             showCreateSkill()
+        }
+
+        addButton("CREATE WITH GEMINI") {
+            showGeminiCreator()
         }
 
         addButton("REFRESH SKILLS") {
@@ -134,7 +139,6 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
             }
 
             if (status == SkillApprovalStatus.APPROVED) {
-
                 addButton("EXECUTE: ${skill.name}") {
                     if (!voiceReady) {
                         Toast.makeText(
@@ -192,6 +196,132 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun showGeminiCreator() {
+        content.removeAllViews()
+
+        addText("CREATE A SKILL WITH GEMINI", 22f)
+        addText(
+            "Hindi ya English mein batao ki JARVIS se kya bulwana hai."
+        )
+
+        val requirementInput = EditText(this).apply {
+            hint = "Example: JARVIS mujhe morning greeting de"
+            minLines = 3
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+        }
+
+        content.addView(requirementInput)
+
+        val statusText = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(12, 12, 12, 12)
+        }
+
+        content.addView(statusText)
+
+        addButton("GENERATE WITH GEMINI") {
+            val requirement = requirementInput.text.toString().trim()
+
+            if (requirement.isBlank()) {
+                Toast.makeText(
+                    this,
+                    "Pehle apni skill ki requirement likho",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@addButton
+            }
+
+            statusText.text = "Gemini skill bana raha hai... Please wait."
+
+            geminiCreator.generate(requirement) { draft, error ->
+                if (error != null || draft == null) {
+                    statusText.text =
+                        "Skill generate nahi hui: ${error ?: "Unknown error"}"
+                    return@generate
+                }
+
+                showGeminiPreview(draft)
+            }
+        }
+
+        addButton("BACK") {
+            showDashboard()
+        }
+    }
+
+    private fun showGeminiPreview(draft: GeminiSkillDraft) {
+        content.removeAllViews()
+
+        addText("GEMINI SKILL PREVIEW", 22f)
+        addText("Gemini ne ye skill suggest ki hai. Save karne se pehle check karo.")
+
+        addText("SKILL NAME", 14f)
+        addText(draft.name, 19f)
+
+        addText("DESCRIPTION", 14f)
+        addText(draft.description)
+
+        addText("JARVIS WILL SAY", 14f)
+        addText(draft.speechText, 18f)
+
+        addButton("SAVE DRAFT") {
+            val id = "skill_" + System.currentTimeMillis()
+
+            val skill = SkillDefinition(
+                id = id,
+                name = draft.name,
+                description = draft.description,
+                steps = listOf(
+                    SkillStep(
+                        SkillAction.SPEAK,
+                        mapOf("text" to draft.speechText)
+                    )
+                )
+            )
+
+            val result = registry.saveDraft(skill)
+
+            if (!result.valid) {
+                Toast.makeText(
+                    this,
+                    result.errors.joinToString().ifBlank {
+                        "Skill validation failed"
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+                return@addButton
+            }
+
+            if (approvals.requestApproval(id)) {
+                Toast.makeText(
+                    this,
+                    "Draft saved. Manual approval required.",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                showDashboard()
+            } else {
+                registry.deleteDraft(id)
+
+                Toast.makeText(
+                    this,
+                    "Approval request failed. Draft not saved.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+        addButton("GENERATE AGAIN") {
+            showGeminiCreator()
+        }
+
+        addButton("CANCEL") {
+            showDashboard()
+        }
+    }
+
     private fun showCreateSkill() {
         content.removeAllViews()
 
@@ -219,7 +349,11 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
             val description = descriptionInput.text.toString().trim()
             val speech = speechInput.text.toString().trim()
 
-            if (name.isBlank() || description.isBlank() || speech.isBlank()) {
+            if (
+                name.isBlank() ||
+                description.isBlank() ||
+                speech.isBlank()
+            ) {
                 Toast.makeText(
                     this,
                     "Fill all fields",
@@ -255,7 +389,9 @@ class SkillCenterActivity : Activity(), TextToSpeech.OnInitListener {
             } else {
                 Toast.makeText(
                     this,
-                    result.errors.joinToString(),
+                    result.errors.joinToString().ifBlank {
+                        "Skill could not be saved"
+                    },
                     Toast.LENGTH_LONG
                 ).show()
             }
