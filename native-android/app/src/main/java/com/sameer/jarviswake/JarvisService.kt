@@ -47,6 +47,7 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var voiceReady = false
     private var waitingForCommand = false
     private var conversationMode = false
+    private var conversationListenRetries = 0
     private val conversationHistory = JSONArray()
     private var started = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -379,6 +380,39 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun retryConversationListening() {
+        if (!conversationMode || !started) {
+            conversationMode = false
+            conversationListenRetries = 0
+            restartWake()
+            return
+        }
+
+        if (conversationListenRetries >= 2) {
+            Log.d("JARVIS_WAKE", "Conversation listening retries exhausted")
+            conversationMode = false
+            conversationListenRetries = 0
+            restartWake()
+            return
+        }
+
+        conversationListenRetries++
+        Log.d(
+            "JARVIS_WAKE",
+            "Retrying conversation listening: $conversationListenRetries"
+        )
+
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+
+        handler.postDelayed({
+            if (conversationMode && started && !speechInProgress) {
+                startCommandListening()
+            }
+        }, 1200)
+    }
+
     private fun startCommandListening() {
         if (speechInProgress) {
             handler.postDelayed({ startCommandListening() }, 300)
@@ -406,9 +440,18 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onError(error: Int) {
                     Log.e("JARVIS_WAKE", "Speech error=$error")
-                    conversationMode = false
-                    speak("Dobara boliye Sameer.")
-                    restartWake()
+
+                    val recoverable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+
+                    if (conversationMode && started && recoverable) {
+                        retryConversationListening()
+                    } else {
+                        conversationMode = false
+                        conversationListenRetries = 0
+                        restartWake()
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -418,10 +461,14 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                     val command = commands?.firstOrNull()
 
                     if (command.isNullOrBlank()) {
-                        conversationMode = false
-                        speak("Command samajh nahi aaya.")
-                        restartWake()
+                        if (conversationMode && started) {
+                            retryConversationListening()
+                        } else {
+                            conversationMode = false
+                            restartWake()
+                        }
                     } else {
+                        conversationListenRetries = 0
                         Log.d("JARVIS_WAKE", "Command=$command")
                         executeCommand(command)
                     }
