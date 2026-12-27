@@ -238,6 +238,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
 
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(Manifest.permission.READ_CONTACTS),
+                102
+            )
+            return
+        }
+
         startJarvisService()
     }
 
@@ -595,11 +604,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (requestCode == 101) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED) {
-                // Camera permission is optional; JARVIS can still run without torch.
-                startJarvisService()
+                // Camera permission is optional; continue with contacts setup.
+                if (checkSelfPermission(Manifest.permission.READ_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.READ_CONTACTS),
+                        102
+                    )
+                } else {
+                    startJarvisService()
+                }
             } else {
                 status.text = "Microphone permission required"
             }
+        } else if (requestCode == 102) {
+            // Contacts are optional; JARVIS can still run if access is denied.
+            startJarvisService()
         }
     }
 

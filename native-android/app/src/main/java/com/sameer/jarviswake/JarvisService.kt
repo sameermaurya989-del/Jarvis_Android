@@ -8,6 +8,7 @@ import android.content.*
 import android.content.pm.ServiceInfo
 import android.media.*
 import android.os.*
+import android.provider.ContactsContract
 import android.speech.*
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -48,6 +49,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var waitingForCommand = false
     private var conversationMode = false
     private var conversationListenRetries = 0
+    private var pendingCallNumber: String? = null
+    private var pendingCallName: String? = null
     private val conversationHistory = JSONArray()
     private var started = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -318,6 +321,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         if (pendingWakeRestart && started) {
             pendingWakeRestart = false
             restartWake()
+        } else if (conversationMode && started) {
+            restartWake()
         }
     }
 
@@ -558,10 +563,68 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun executeCommand(raw: String) {
-        conversationMode = false
-        val command = raw.lowercase(Locale.ROOT)
+        val command = raw.lowercase(Locale.ROOT).trim()
 
         when {
+            pendingCallNumber != null -> {
+                val yes = listOf("yes", "haan", "ha", "kar do", "call karo", "हाँ", "हां", "कर दो")
+                    .any { command.contains(it) }
+                val no = listOf("no", "nahi", "cancel", "mat karo", "नहीं", "रद्द")
+                    .any { command.contains(it) }
+                if (yes) {
+                    val number = pendingCallNumber
+                    val name = pendingCallName ?: "contact"
+                    pendingCallNumber = null
+                    pendingCallName = null
+                    try {
+                        val dial = Intent(Intent.ACTION_DIAL).apply {
+                            data = android.net.Uri.parse("tel:$number")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(dial)
+                        speak("$name ka number dialer mein khol diya hai. Call karne ke liye green button dabaiye.")
+                    } catch (e: Exception) {
+                        Log.e("JARVIS_CALL", "Unable to open dialer", e)
+                        speak("Dialer nahi khul paya.")
+                    }
+                    restartWake()
+                } else if (no) {
+                    pendingCallNumber = null
+                    pendingCallName = null
+                    speak("Theek hai, call cancel kar di.")
+                    restartWake()
+                } else {
+                    speak("Call confirm karne ke liye haan ya nahi boliye.")
+                    restartWake()
+                }
+            }
+
+            command.contains("weather") || command.contains("mausam") ||
+                command.contains("मौसम") || command.contains("बारिश") -> {
+                val cityMatch = Regex(
+                    "(?i)(?:weather|mausam|मौसम)(?:\\s+(?:in|of|ka|ki|mein))?\\s+(.+)$"
+                ).find(raw)
+                val city = cityMatch?.groupValues?.getOrNull(1)?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: "Dombivli"
+                fetchWeather(city)
+            }
+
+            command.startsWith("call ") || command.startsWith("phone ") ||
+                command.startsWith("dial ") || command.startsWith("फोन लगाओ ") ||
+                command.startsWith("कॉल करो ") || command.startsWith("कॉल लगाओ ") -> {
+                val contactName = raw.replace(
+                    Regex("(?i)^\\s*(?:hey\\s+)?jarvis\\s+"), ""
+                ).replace(
+                    Regex("(?i)^\\s*(?:call|phone|dial|फोन लगाओ|कॉल करो|कॉल लगाओ)\\s*"), ""
+                ).trim()
+                if (contactName.isBlank()) {
+                    speak("Kis contact ko call karna hai?")
+                    restartWake()
+                } else {
+                    dialContactByName(contactName)
+                }
+            }
+
             listOf(
                 "skill banao", "skill bana do", "skill create",
                 "create skill", "nayi skill", "new skill",
@@ -756,6 +819,136 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+
+    private fun dialContactByName(name: String) {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) !=
+            PackageManager.PERMISSION_GRANTED) {
+            speak("Sameer, JARVIS ko Contacts permission deni hogi. App settings mein permission allow kijiye.")
+            restartWake()
+            return
+        }
+
+        try {
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            val args = arrayOf("%$name%")
+            val matches = mutableListOf<Pair<String, String>>()
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection, selection, args,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+            )?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                )
+                val numberIndex = cursor.getColumnIndex(
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                )
+                while (cursor.moveToNext() && matches.size < 5) {
+                    val displayName = cursor.getString(nameIndex) ?: continue
+                    val number = cursor.getString(numberIndex) ?: continue
+                    matches.add(displayName to number)
+                }
+            }
+
+            when (matches.size) {
+                0 -> {
+                    speak("$name naam ka contact nahi mila.")
+                    restartWake()
+                }
+                1 -> {
+                    pendingCallName = matches[0].first
+                    pendingCallNumber = matches[0].second
+                    conversationMode = true
+                    speak("${matches[0].first} ko call karna hai? Haan ya nahi boliye.")
+                    restartWake()
+                }
+                else -> {
+                    speak("Is naam ke kai contacts mile. Contacts app mein sahi number chuniye.")
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        data = ContactsContract.Contacts.CONTENT_URI
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(intent)
+                    restartWake()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("JARVIS_CONTACTS", "Contact lookup failed", e)
+            speak("Contact search nahi ho paya.")
+            restartWake()
+        }
+    }
+
+    private fun fetchWeather(city: String) {
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                val encodedCity = URLEncoder.encode(city, "UTF-8")
+                val geoUrl = URL(
+                    "https://geocoding-api.open-meteo.com/v1/search?name=$encodedCity&count=1&language=hi&format=json"
+                )
+                val geoConnection = (geoUrl.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                }
+                val geoBody = geoConnection.inputStream.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                }
+                geoConnection.disconnect()
+                val results = JSONObject(geoBody).optJSONArray("results")
+                if (results == null || results.length() == 0) {
+                    throw IllegalStateException("City not found")
+                }
+                val place = results.getJSONObject(0)
+                val latitude = place.getDouble("latitude")
+                val longitude = place.getDouble("longitude")
+                val placeName = place.optString("name", city)
+                val country = place.optString("country", "")
+                val weatherUrl = URL(
+                    "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&timezone=auto"
+                )
+                connection = weatherUrl.openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 20000
+                val body = connection.inputStream.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                }
+                val current = JSONObject(body).getJSONObject("current")
+                val temp = current.optDouble("temperature_2m")
+                val feels = current.optDouble("apparent_temperature")
+                val humidity = current.optInt("relative_humidity_2m")
+                val wind = current.optDouble("wind_speed_10m")
+                val rain = current.optDouble("precipitation")
+                val code = current.optInt("weather_code")
+                val condition = when (code) {
+                    0 -> "aasman saaf hai"
+                    1, 2 -> "halke badal hain"
+                    3 -> "badal chhaye hain"
+                    45, 48 -> "kohra hai"
+                    51, 53, 55, 56, 57 -> "halki boondabandi hai"
+                    61, 63, 65, 66, 67 -> "baarish ho rahi hai"
+                    71, 73, 75, 77 -> "barf gir rahi hai"
+                    80, 81, 82 -> "tez bauchharein hain"
+                    95, 96, 99 -> "garaj ke saath aandhi baarish hai"
+                    else -> "mausam ki jankari mil gayi hai"
+                }
+                val answer = "$placeName $country mein abhi temperature ${"%.1f".format(Locale.US, temp)} degree hai, mehsoos ${"%.1f".format(Locale.US, feels)} degree ho raha hai. $condition. Humidity $humidity percent, hawa ${"%.0f".format(Locale.US, wind)} kilometer prati ghanta hai. Abhi precipitation $rain millimeter hai."
+                handler.post { speak(answer); restartWake() }
+            } catch (e: Exception) {
+                Log.e("JARVIS_WEATHER", "Weather lookup failed for $city", e)
+                handler.post {
+                    speak("$city ka mausam abhi nahi mil paya. Internet connection check kijiye.")
+                    restartWake()
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
 
     private fun askGemini(question: String) {
         val apiKey = getSharedPreferences(
@@ -1108,7 +1301,15 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         detector?.release()
         detector = null
 
-        handler.postDelayed(wakeRestartRunnable, 2500)
+        if (conversationMode && started) {
+            handler.postDelayed({
+                if (conversationMode && started && !speechInProgress) {
+                    startCommandListening()
+                }
+            }, 700)
+        } else {
+            handler.postDelayed(wakeRestartRunnable, 2500)
+        }
     }
 
     private fun createNotificationChannel() {
