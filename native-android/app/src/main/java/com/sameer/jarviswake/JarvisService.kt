@@ -14,6 +14,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.openwakeword.OpenWakeWord
+import com.sameer.jarviswake.core.ActionRouter
+import com.sameer.jarviswake.core.JarvisMemory
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,12 +54,14 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
     private var pendingCallNumber: String? = null
     private var pendingCallName: String? = null
     private val conversationHistory = JSONArray()
+    private lateinit var memory: JarvisMemory
     private var started = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        memory = JarvisMemory(this)
         tts = TextToSpeech(this, this)
     }
 
@@ -562,11 +566,32 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         startActivity(intent)
     }
 
+    private fun tellCurrentTime() {
+        val time = SimpleDateFormat("hh:mm a", Locale("hi", "IN")).format(Date())
+        speak("Abhi samay hai $time")
+        restartWake()
+    }
+
+    private fun tellCurrentDate() {
+        val date = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date())
+        speak("Aaj $date hai")
+        restartWake()
+    }
+
+    private fun tellBatteryStatus() {
+        val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val info = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val state = info?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = state == BatteryManager.BATTERY_STATUS_CHARGING || state == BatteryManager.BATTERY_STATUS_FULL
+        speak("Battery $level percent hai. " + if (charging) "Phone charging par hai." else "Phone charging par nahi hai.")
+        restartWake()
+    }
+
     private fun executeCommand(raw: String) {
         val command = raw.lowercase(Locale.ROOT).trim()
 
-        when {
-            pendingCallNumber != null -> {
+        if (pendingCallNumber != null) {
                 val yes = listOf("yes", "haan", "ha", "kar do", "call karo", "हाँ", "हां", "कर दो")
                     .any { command.contains(it) }
                 val no = listOf("no", "nahi", "cancel", "mat karo", "नहीं", "रद्द")
@@ -597,34 +622,28 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                     speak("Call confirm karne ke liye haan ya nahi boliye.")
                     restartWake()
                 }
-            }
+            return
+        }
 
-            command.contains("weather") || command.contains("mausam") ||
-                command.contains("मौसम") || command.contains("बारिश") -> {
-                val cityMatch = Regex(
-                    "(?i)(?:weather|mausam|मौसम)(?:\\s+(?:in|of|ka|ki|mein))?\\s+(.+)$"
-                ).find(raw)
-                val city = cityMatch?.groupValues?.getOrNull(1)?.trim()
-                    ?.takeIf { it.isNotBlank() } ?: "Dombivli"
-                fetchWeather(city)
-            }
+        // All shared command routing starts here; handlers call the existing,
+        // permission-aware service implementations rather than duplicating actions.
+        val routed = ActionRouter.dispatch(
+            raw,
+            ActionRouter.Handlers(
+                weather = { city -> fetchWeather(city) },
+                callContact = { contact -> dialContactByName(contact) },
+                torch = { enabled -> setTorch(enabled) },
+                tellTime = { tellCurrentTime() },
+                tellDate = { tellCurrentDate() },
+                tellBattery = { tellBatteryStatus() },
+                openWhatsApp = { launchPackage("com.whatsapp", "com.whatsapp.w4b", "WhatsApp") },
+                openYouTube = { openWebsite("https://www.youtube.com", "YouTube") },
+                openInstagram = { launchPackage("com.instagram.android", null, "Instagram") }
+            )
+        )
+        if (routed) return
 
-            command.startsWith("call ") || command.startsWith("phone ") ||
-                command.startsWith("dial ") || command.startsWith("फोन लगाओ ") ||
-                command.startsWith("कॉल करो ") || command.startsWith("कॉल लगाओ ") -> {
-                val contactName = raw.replace(
-                    Regex("(?i)^\\s*(?:hey\\s+)?jarvis\\s+"), ""
-                ).replace(
-                    Regex("(?i)^\\s*(?:call|phone|dial|फोन लगाओ|कॉल करो|कॉल लगाओ)\\s*"), ""
-                ).trim()
-                if (contactName.isBlank()) {
-                    speak("Kis contact ko call karna hai?")
-                    restartWake()
-                } else {
-                    dialContactByName(contactName)
-                }
-            }
-
+        when {
             listOf(
                 "skill banao", "skill bana do", "skill create",
                 "create skill", "nayi skill", "new skill",
@@ -736,71 +755,6 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
             command.contains("browser kholo") || command.contains("open browser") ||
                 command.contains("ब्राउज़र खोलो") || command.contains("internet kholo") -> {
                 controlBrowser("open")
-            }
-
-            command.contains("torch") || command.contains("flashlight") ||
-            command.contains("flash") || command.contains("टॉर्च") ||
-            command.contains("फ्लैशलाइट") -> {
-                val turnOff = listOf("off", "band", "बंद", "बुझा").any { command.contains(it) }
-                val turnOn = listOf("on", "chalu", "चालू", "जला").any { command.contains(it) }
-
-                when {
-                    turnOff -> setTorch(false)
-                    turnOn -> setTorch(true)
-                    else -> {
-                        speak("Sameer, torch on ya off boliye.")
-                        restartWake()
-                    }
-                }
-            }
-            command.contains("time") || command.contains("समय") ||
-            command.contains("टाइम") || command.contains("kitne baje") ||
-            command.contains("कितने बजे") || command.contains("samay") -> {
-                val time = SimpleDateFormat(
-                    "hh:mm a", Locale("hi", "IN")
-                ).format(Date())
-                speak("Abhi samay hai $time")
-                restartWake()
-            }
-
-            command.contains("date") || command.contains("तारीख") ||
-            command.contains("tarikh") || command.contains("आज कौन सा दिन") -> {
-                val date = SimpleDateFormat(
-                    "EEEE, dd MMMM yyyy", Locale("hi", "IN")
-                ).format(Date())
-                speak("Aaj $date hai")
-                restartWake()
-            }
-
-            command.contains("battery") || command.contains("charging") ||
-            command.contains("बैटरी") || command.contains("चार्ज") -> {
-                val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
-                val level = battery.getIntProperty(
-                    BatteryManager.BATTERY_PROPERTY_CAPACITY
-                )
-                val info = registerReceiver(
-                    null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-                )
-                val state = info?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-                val charging = state == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    state == BatteryManager.BATTERY_STATUS_FULL
-
-                speak("Battery $level percent hai. " +
-                    if (charging) "Phone charging par hai."
-                    else "Phone charging par nahi hai.")
-                restartWake()
-            }
-
-            command.contains("whatsapp") || command.contains("व्हाट्सएप") -> {
-                launchPackage("com.whatsapp", "com.whatsapp.w4b", "WhatsApp")
-            }
-
-            command.contains("youtube") || command.contains("यूट्यूब") -> {
-                openWebsite("https://www.youtube.com", "YouTube")
-            }
-
-            command.contains("instagram") || command.contains("इंस्टाग्राम") -> {
-                launchPackage("com.instagram.android", null, "Instagram")
             }
 
             command.contains("hello") || command.contains("हेलो") -> {
@@ -979,11 +933,16 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
 
+                val savedContext = memory.recent(8).joinToString("\n") { (role, message) ->
+                    (if (role == "user") "Sameer" else "JARVIS") + ": " + message
+                }
                 val prompt = """
                     Tum Sameer ke personal Hindi/Hinglish voice assistant JARVIS ho.
-                    Sawaal ka seedha, sahi aur aasaan Hindi ya Hinglish mein jawab do.
+                    Dost ki tarah natural aur lagataar conversation karo. Seedha, sahi aur aasaan jawab do.
                     Jawab bolkar sunaya jayega, isliye unnecessary formatting mat do.
-                    User ka sawaal: $question
+                    Pichhli saved conversation (sirf context, current command nahi):
+                    ${savedContext.ifBlank { "Abhi koi saved conversation nahi hai." }}
+                    Current user ka sawaal: $question
                 """.trimIndent()
 
                 val payload = JSONObject().apply {
@@ -1039,6 +998,8 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
                     throw IllegalStateException("Empty Gemini response")
                 }
 
+                memory.save("user", question)
+                memory.save("model", answer)
                 handler.post {
                     conversationHistory.put(JSONObject().apply {
                         put("role", "user")
@@ -1351,6 +1312,11 @@ class JarvisService : Service(), TextToSpeech.OnInitListener {
         started = false
         if (wakeLock?.isHeld == true) wakeLock?.release()
         wakeLock = null
+
+        if (::memory.isInitialized) {
+            memory.close()
+        }
+
         super.onDestroy()
     }
 
